@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   CloseIcon,
   PlusIcon,
@@ -15,35 +16,74 @@ import {
 import { useRestaurant } from "../context/useRestaurant";
 
 export function PosPage() {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const editOrderId = searchParams.get("edit");
   const {
     activeTenant,
     formatMoney,
     createOrderFromPos,
+    updateOrderFromPos,
     posPrefillTableId,
     setPosPrefillTableId,
     pushToast,
   } = useRestaurant();
+  const editingOrder =
+    activeTenant.orders.find((order) => order.id === editOrderId) || null;
+  const isEditableOrder = Boolean(
+    editingOrder &&
+      editingOrder.type === "Dine-in" &&
+      editingOrder.tableId &&
+      !["completed", "cancelled"].includes(editingOrder.status),
+  );
 
   const [orderType, setOrderType] = useState(() =>
-    posPrefillTableId
+    editingOrder?.type || (posPrefillTableId
       ? "Dine-in"
-      : activeTenant.settings.orderSettings.defaultOrderType || "Dine-in",
+      : activeTenant.settings.orderSettings.defaultOrderType || "Dine-in"),
   );
   const [selectedTableId, setSelectedTableId] = useState(
-    () => posPrefillTableId || "",
+    () => editingOrder?.tableId || posPrefillTableId || "",
   );
-  const [selectedCustomerId, setSelectedCustomerId] = useState("");
+  const [selectedCustomerId, setSelectedCustomerId] = useState(
+    () => editingOrder?.customerId || "",
+  );
   const [activeCategory, setActiveCategory] = useState("All");
   const [vegOnly, setVegOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
-  const [cart, setCart] = useState([]);
-  const [discountType, setDiscountType] = useState("none"); // none | fixed | percent
-  const [discountInput, setDiscountInput] = useState("");
-  const [couponInput, setCouponInput] = useState("");
+  const [cart, setCart] = useState(() =>
+    editingOrder
+      ? editingOrder.items.map((item, index) => ({
+          cartKey: `edit-${editingOrder.id}-${index}`,
+          itemId: item.itemId,
+          name: item.name,
+          price: Number(item.price),
+          qty: Number(item.qty || 1),
+          originalQty: Number(item.qty || 1),
+          isVeg:
+            activeTenant.menuItems.find((menuItem) => menuItem.id === item.itemId)
+              ?.isVeg ?? true,
+          notes: item.notes || "",
+        }))
+      : [],
+  );
+  const [discountType, setDiscountType] = useState(() =>
+    editingOrder?.discountAmount > 0 ? "fixed" : "none",
+  );
+  const [discountInput, setDiscountInput] = useState(() =>
+    editingOrder?.discountAmount ? String(editingOrder.discountAmount) : "",
+  );
+  const [couponInput, setCouponInput] = useState(
+    () => editingOrder?.couponCode || "",
+  );
   const [appliedCoupon, setAppliedCoupon] = useState(null);
-  const [specialNotes, setSpecialNotes] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState("UPI");
+  const [specialNotes, setSpecialNotes] = useState(
+    () => editingOrder?.notes || "",
+  );
+  const [paymentMethod, setPaymentMethod] = useState(
+    () => editingOrder?.paymentMethod || "UPI",
+  );
 
   const [customizingItem, setCustomizingItem] = useState(null);
   const [selectedVariantIdx, setSelectedVariantIdx] = useState(0);
@@ -158,16 +198,28 @@ export function PosPage() {
   function updateCartQty(cartKey, delta) {
     setCart((prev) =>
       prev
-        .map((c) => (c.cartKey === cartKey ? { ...c, qty: c.qty + delta } : c))
+        .map((c) =>
+          c.cartKey === cartKey
+            ? {
+                ...c,
+                qty: Math.max(Number(c.originalQty || 0), c.qty + delta),
+              }
+            : c,
+        )
         .filter((c) => c.qty > 0),
     );
   }
 
   function removeCartItem(cartKey) {
-    setCart((prev) => prev.filter((c) => c.cartKey !== cartKey));
+    setCart((prev) =>
+      prev.filter(
+        (c) => c.cartKey !== cartKey || Number(c.originalQty || 0) > 0,
+      ),
+    );
   }
 
-  function clearCart() {
+  function clearCart(force = false) {
+    if (editingOrder && !force) return;
     setCart([]);
     setDiscountType("none");
     setDiscountInput("");
@@ -198,7 +250,9 @@ export function PosPage() {
     return Math.min(subtotal, Number(raw.toFixed(2)));
   }, [subtotal, appliedCoupon, discountType, discountInput]);
 
-  const taxRate = Number(activeTenant.settings.taxRate || 0);
+  const taxRate = Number(
+    editingOrder?.taxRate ?? activeTenant.settings.taxRate ?? 0,
+  );
   const taxableAmount = Math.max(0, subtotal - discountAmount);
   const taxAmount = Number(((taxableAmount * taxRate) / 100).toFixed(2));
   const grandTotal = Number((taxableAmount + taxAmount).toFixed(2));
@@ -240,7 +294,7 @@ export function PosPage() {
     const tableObj = allTables.find((t) => t.id === selectedTableId);
     const customerObj = activeTenant.customers.find((c) => c.id === selectedCustomerId);
 
-    const created = createOrderFromPos({
+    const payload = {
       type: orderType,
       tableId: orderType === "Dine-in" ? tableObj?.id : null,
       tableName:
@@ -255,7 +309,7 @@ export function PosPage() {
       markPaid,
       notes: specialNotes.trim(),
       discountAmount,
-      couponCode: appliedCoupon?.code || "",
+      couponCode: appliedCoupon?.code || editingOrder?.couponCode || "",
       taxRate,
       subtotal: Number(subtotal.toFixed(2)),
       taxAmount,
@@ -267,34 +321,74 @@ export function PosPage() {
         price: c.price,
         notes: c.notes,
       })),
-    });
+    };
 
-    setGeneratedInvoice(created);
-    clearCart();
+    const savedOrder = editingOrder
+      ? updateOrderFromPos(editingOrder.id, payload)
+      : createOrderFromPos(payload);
+    if (!savedOrder) return;
+
+    setGeneratedInvoice(savedOrder);
+    clearCart(Boolean(editingOrder));
     setSelectedTableId("");
+    if (editingOrder) setSearchParams({}, { replace: true });
+  }
+
+  if (editOrderId && !isEditableOrder) {
+    return (
+      <div className="space-y-5">
+        <EmptyState
+          title={editingOrder ? "Order is not available for add-ons" : "Order could not be found"}
+          description="Return to Orders and choose an active dine-in order for an occupied table."
+        />
+        <button
+          type="button"
+          onClick={() => navigate("/orders")}
+          className="rounded-full bg-[#234a38] px-4 py-2 text-xs font-bold text-white"
+        >
+          Back to Orders
+        </button>
+      </div>
+    );
   }
 
   return (
     <div className="space-y-5">
       <PageHeader
-        title="POS & Billing Terminal"
-        subtitle="Fast touch-friendly billing with live KOT dispatch and simulated tax invoices"
+        title={editingOrder ? `Add Items · ${editingOrder.orderNumber}` : "POS & Billing Terminal"}
+        subtitle={
+          editingOrder
+            ? "Existing items are preserved. Only newly added items will be sent to the kitchen."
+            : "Fast touch-friendly billing with live KOT dispatch and simulated tax invoices"
+        }
         actions={
-          <div className="inline-flex rounded-full border border-[#dce2d8] bg-white p-1">
-            {["Dine-in", "Takeaway", "Delivery"].map((mode) => (
+          <div className="flex flex-wrap items-center gap-2">
+            {editingOrder && (
               <button
-                key={mode}
                 type="button"
-                onClick={() => setOrderType(mode)}
-                className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
-                  orderType === mode
-                    ? "bg-[#234a38] text-white"
-                    : "text-[#687365] hover:text-[#20291f]"
-                }`}
+                onClick={() => navigate("/orders")}
+                className="rounded-full border border-[#dce2d8] bg-white px-4 py-2 text-xs font-bold text-[#687365]"
               >
-                {mode}
+                Cancel Add-on
               </button>
-            ))}
+            )}
+            <div className="inline-flex rounded-full border border-[#dce2d8] bg-white p-1">
+              {["Dine-in", "Takeaway", "Delivery"].map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  disabled={Boolean(editingOrder)}
+                  onClick={() => setOrderType(mode)}
+                  className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                    orderType === mode
+                      ? "bg-[#234a38] text-white"
+                      : "text-[#687365] hover:text-[#20291f]"
+                  } ${editingOrder ? "cursor-not-allowed opacity-70" : ""}`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
           </div>
         }
       />
@@ -419,7 +513,7 @@ export function PosPage() {
                 {cart.reduce((s, c) => s + c.qty, 0)} items in cart
               </p>
             </div>
-            {cart.length > 0 && (
+            {cart.length > 0 && !editingOrder && (
               <button
                 type="button"
                 onClick={clearCart}
@@ -440,6 +534,7 @@ export function PosPage() {
                 <select
                   value={selectedTableId}
                   onChange={(e) => setSelectedTableId(e.target.value)}
+                  disabled={Boolean(editingOrder)}
                   className="w-full rounded-xl border border-[#e6ebe2] bg-[#fafbf8] px-3 py-2 text-xs font-semibold outline-none focus:border-[#234a38]"
                 >
                   <option value="">Select table...</option>
@@ -501,6 +596,7 @@ export function PosPage() {
                     <button
                       type="button"
                       onClick={() => updateCartQty(item.cartKey, -1)}
+                      disabled={item.qty <= Number(item.originalQty || 0)}
                       className="grid size-7 place-items-center rounded-lg border border-[#dce2d8] bg-white text-xs font-black text-[#20291f] hover:bg-[#f1f4ee]"
                       aria-label="Decrease quantity"
                     >
@@ -520,6 +616,7 @@ export function PosPage() {
                     <button
                       type="button"
                       onClick={() => removeCartItem(item.cartKey)}
+                      disabled={Number(item.originalQty || 0) > 0}
                       className="ml-1 grid size-7 place-items-center rounded-lg text-[#99a193] hover:bg-red-50 hover:text-red-600"
                       aria-label="Remove item"
                     >
@@ -650,7 +747,7 @@ export function PosPage() {
                 onClick={() => handleCheckout(false)}
                 className="rounded-full border border-[#234a38] bg-white px-4 py-3 text-xs font-extrabold text-[#234a38] transition hover:bg-[#edf4eb]"
               >
-                Send KOT Only
+                {editingOrder ? "Send Add-on KOT" : "Send KOT Only"}
               </button>
               <button
                 type="button"
@@ -658,7 +755,7 @@ export function PosPage() {
                 className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#234a38] px-4 py-3 text-xs font-extrabold text-white shadow-md shadow-[#234a38]/15 transition hover:bg-[#193c2c]"
               >
                 <PrinterIcon className="size-4" />
-                Pay & Print Bill
+                {editingOrder ? "Update Bill & Print" : "Pay & Print Bill"}
               </button>
             </div>
           </div>

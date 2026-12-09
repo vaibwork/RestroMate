@@ -101,6 +101,9 @@ export function KotPage() {
                           {ticket.id}
                         </span>
                         <StatusBadge tone={pStyle.badge}>{pStyle.label}</StatusBadge>
+                        {ticket.isAddon && (
+                          <StatusBadge tone="purple">Add-on</StatusBadge>
+                        )}
                       </div>
                       <p className="mt-1 text-xs font-bold text-[#3d4c3e]">
                         {ticket.orderNumber} · {ticket.tableLabel}
@@ -192,13 +195,19 @@ export function KotPage() {
                       >
                         Re-fire
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => updateOrderStatus(ticket.orderId, "completed")}
-                        className="rounded-xl bg-emerald-700 py-3 text-xs font-extrabold text-white hover:bg-emerald-800"
-                      >
-                        Served & Complete
-                      </button>
+                      {ticket.isAddon ? (
+                        <p className="flex items-center justify-center rounded-xl bg-emerald-50 px-2 py-3 text-center text-xs font-bold text-emerald-800">
+                          Add-on ready to serve
+                        </p>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => updateOrderStatus(ticket.orderId, "completed")}
+                          className="rounded-xl bg-emerald-700 py-3 text-xs font-extrabold text-white hover:bg-emerald-800"
+                        >
+                          Served & Complete
+                        </button>
+                      )}
                     </>
                   )}
                 </div>

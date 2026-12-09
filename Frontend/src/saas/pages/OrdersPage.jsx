@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { PosIcon, PrinterIcon, SearchIcon } from "../components/Icons";
 import { InvoiceModal } from "../components/InvoiceModal";
 import {
@@ -35,6 +35,7 @@ const NEXT_STATUS_ACTION = {
 };
 
 export function OrdersPage() {
+  const navigate = useNavigate();
   const { activeTenant, formatMoney, updateOrderStatus, globalSearch } =
     useRestaurant();
   const [statusFilter, setStatusFilter] = useState("all");
@@ -206,6 +207,19 @@ export function OrdersPage() {
                               {nextAction.label}
                             </button>
                           )}
+                          {ord.type === "Dine-in" &&
+                            ord.tableId &&
+                            !["completed", "cancelled"].includes(ord.status) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  navigate(`/pos?edit=${encodeURIComponent(ord.id)}`)
+                                }
+                                className="rounded-lg border border-[#234a38] bg-[#edf4eb] px-2.5 py-1.5 text-[11px] font-bold text-[#234a38] hover:bg-[#dfecd9]"
+                              >
+                                Edit
+                              </button>
+                            )}
                           <button
                             type="button"
                             onClick={() => setSelectedOrderId(ord.id)}
