@@ -194,6 +194,94 @@ export function RestaurantProvider({ children }) {
     [updateActiveTenant, pushToast],
   );
 
+  const updateOrderFromPos = useCallback(
+    (orderId, payload) => {
+      const existingOrder = activeTenant.orders.find((order) => order.id === orderId);
+      if (!existingOrder) {
+        pushToast("Order not found", "This order may have been removed. Refresh Orders and try again.", "warning");
+        return null;
+      }
+
+      const addedQuantities = new Map();
+      existingOrder.items.forEach((item) => {
+        const key = `${item.itemId || ""}|${item.name}|${item.price}|${item.notes || ""}`;
+        addedQuantities.set(key, (addedQuantities.get(key) || 0) + Number(item.qty || 0));
+      });
+
+      const addedItems = [];
+      payload.items.forEach((item) => {
+        const key = `${item.itemId || ""}|${item.name}|${item.price}|${item.notes || ""}`;
+        const existingQty = addedQuantities.get(key) || 0;
+        const addedQty = Math.max(0, Number(item.qty || 0) - existingQty);
+        if (addedQty > 0) addedItems.push({ ...item, qty: addedQty });
+        addedQuantities.set(key, Math.max(0, existingQty - Number(item.qty || 0)));
+      });
+
+      const updatedOrder = {
+        ...existingOrder,
+        customerId: payload.customerId || null,
+        customerName: payload.customerName || "Walk-in Guest",
+        paymentMethod: payload.paymentMethod || existingOrder.paymentMethod,
+        paymentStatus: payload.markPaid ? "Paid" : existingOrder.paymentStatus,
+        notes: payload.notes,
+        discountAmount: payload.discountAmount,
+        couponCode: payload.couponCode || existingOrder.couponCode,
+        taxRate: payload.taxRate,
+        subtotal: payload.subtotal,
+        taxAmount: payload.taxAmount,
+        total: payload.total,
+        items: payload.items,
+      };
+      const kotNum = addedItems.length ? `KOT-${Date.now()}` : null;
+      const createdKot = kotNum
+        ? {
+            id: kotNum,
+            orderId: existingOrder.id,
+            orderNumber: existingOrder.orderNumber,
+            tableLabel: `${existingOrder.tableName} · Dine-in`,
+            station: "Hot Kitchen",
+            priority: payload.priority || "normal",
+            status: "new",
+            createdAt: new Date().toISOString(),
+            instructions: payload.notes || "",
+            isAddon: true,
+            items: addedItems.map((item) => ({
+              name: item.name,
+              qty: item.qty,
+              notes: item.notes || "",
+            })),
+          }
+        : null;
+
+      updateActiveTenant((tenant) => ({
+        ...tenant,
+        orders: tenant.orders.map((order) =>
+          order.id === orderId ? updatedOrder : order,
+        ),
+        kotTickets: createdKot
+          ? [createdKot, ...tenant.kotTickets]
+          : tenant.kotTickets,
+        activityFeed: [
+          {
+            id: `act-${Date.now()}`,
+            text: `${orderId} updated via POS${addedItems.length ? " with add-on items" : ""}`,
+            time: "Just now",
+          },
+          ...tenant.activityFeed.slice(0, 9),
+        ],
+      }));
+
+      pushToast(
+        `Order ${orderId} updated`,
+        createdKot
+          ? `${kotNum} sent with ${addedItems.length} added item${addedItems.length === 1 ? "" : "s"}.`
+          : "Bill details saved. No new items were sent to the kitchen.",
+      );
+      return updatedOrder;
+    },
+    [activeTenant.orders, updateActiveTenant, pushToast],
+  );
+
   const updateOrderStatus = useCallback(
     (orderId, nextStatus) => {
       updateActiveTenant((tenant) => {
@@ -219,7 +307,9 @@ export function RestaurantProvider({ children }) {
           nextStatus === "cancelled"
             ? tenant.kotTickets.filter((k) => k.orderId !== orderId)
             : tenant.kotTickets.map((k) =>
-                k.orderId === orderId && ["new", "preparing", "ready"].includes(nextStatus)
+                k.orderId === orderId &&
+                  !k.isAddon &&
+                  ["new", "preparing", "ready"].includes(nextStatus)
                   ? { ...k, status: nextStatus }
                   : k,
               );
@@ -268,7 +358,7 @@ export function RestaurantProvider({ children }) {
         return {
           ...tenant,
           kotTickets: nextKots,
-          orders: nextOrders,
+          orders: ticket.isAddon ? tenant.orders : nextOrders,
           activityFeed: [
             { id: `act-${Date.now()}`, text: `${kotId} marked ${nextStatus} in kitchen`, time: "Just now" },
             ...tenant.activityFeed.slice(0, 9),
@@ -707,6 +797,7 @@ export function RestaurantProvider({ children }) {
     pushToast,
     dismissToast,
     createOrderFromPos,
+    updateOrderFromPos,
     updateOrderStatus,
     updateKotStatus,
     addTableToArea,
